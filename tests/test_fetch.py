@@ -4,12 +4,14 @@ import dataclasses
 import datetime as dt
 import functools
 import io
+import re
 import zipfile
 
 import responses
 from conftest import NOW, RAW, YESTERDAY, present
 
 from xdfetch import adapters, archive, fetch
+from xdfetch import registry as reg
 from xdfetch.archive import Archive
 from xdfetch.http import NotFound
 from xdfetch.ledger import Entry, Ledger
@@ -263,12 +265,12 @@ def test_plan_lookback_reaches_due_retries_and_refetches(engine_registry):
         engine_registry, ledger, yesterday, today, ["example.daily", "example.late"], now=now, lookback=True
     )
     assert [(j.outlet.id, str(j.date), j.reason) for j in back] == [
+        ("example.daily", "2026-11-01", "refetch"),  # the range's jobs first
+        ("example.daily", "2026-11-02", "new"),
         ("example.daily", "2026-10-30", "retry"),
         ("example.daily", "2026-10-31", "refetch"),
-        ("example.daily", "2026-11-01", "refetch"),
-        ("example.daily", "2026-11-02", "new"),
-        ("example.late", "2026-10-30", "retry"),
         ("example.late", "2026-11-01", "new"),
+        ("example.late", "2026-10-30", "retry"),
     ]
     # once offset 2 has been fetched, 2026-10-31 is settled
     ledger.append(Entry("example.daily", "2026-10-31", "", "", "", "", "", "", "same", ""))
@@ -295,6 +297,88 @@ def test_plan_lookback_reaches_the_longest_refetch_offset(engine_registry):
     )
     day = dt.date(2026, 11, 7)
     jobs = fetch.plan(registry, ledger, day, day, ["example.daily"], now=now, lookback=True)
-    assert [(str(j.date), j.reason) for j in jobs] == [("2026-11-01", "refetch"), ("2026-11-07", "new")]
+    assert [(str(j.date), j.reason) for j in jobs] == [("2026-11-07", "new"), ("2026-11-01", "refetch")]
     jobs = fetch.plan(registry, ledger, day, day, ["example.daily"], now=now, lookback=True, refetch=False)
     assert [(str(j.date), j.reason) for j in jobs] == [("2026-11-07", "new")]
+
+
+LOOKBACK_REGISTRY = """\
+id\tadapter\tparams\tdays\tsince\ttz\tavailable_after\trefetch\thomepage\tauth\tenabled\tnotes
+ex.monsat\turl\turl=https://example.com/ms/%Y%m%d.xml\tmon-sat\t\tAmerica/New_York\t3\t1,2\t\t\tyes\t
+ex.monthu\turl\turl=https://example.com/mt/%Y%m%d.xml\tmon,thu\t\tAmerica/New_York\t3\t1,2,7\t\t\tyes\t
+ex.since\turl\turl=https://example.com/si/%Y%m%d.xml\tdaily\t2026-10-31\tAmerica/New_York\t3\t1,2\t\t\tyes\t
+"""
+MONDAY = dt.datetime(2026, 11, 2, 8, 30, tzinfo=dt.UTC)  # a nightly on Monday 2026-11-02
+
+
+def lookback_jobs(tmp_path, oid, ledger_rows):
+    f = tmp_path / "lookback-outlets.tsv"
+    f.write_text(LOOKBACK_REGISTRY, encoding="utf-8")
+    registry = reg.from_files([f])
+    ledger = Ledger.parse("pubid\tdate\tstatus\n" + "".join(f"{oid}\t{d}\t{st}\n" for d, st in ledger_rows))
+    today = MONDAY.date()
+    jobs = fetch.plan(registry, ledger, today - dt.timedelta(days=1), today, [oid], now=MONDAY, lookback=True)
+    return [(str(j.date), j.reason) for j in jobs]
+
+
+def test_plan_lookback_mon_sat(tmp_path):
+    """Sunday is in the range but not a publishing day; Friday and Saturday are reached by
+    the 3 retry days, Thursday isn't."""
+    rows = [("2026-10-29", "missing"), ("2026-10-30", "missing"), ("2026-10-31", "error")]
+    assert lookback_jobs(tmp_path, "ex.monsat", rows) == [
+        ("2026-11-02", "new"),
+        ("2026-10-30", "retry"),
+        ("2026-10-31", "retry"),
+    ]
+
+
+def test_plan_lookback_mon_thu(tmp_path):
+    """A twice-weekly outlet re-fetched on day 7: last Monday's day-7 re-fetch and last
+    Thursday's day-2 one (missed) are due; nothing is planned for the days between."""
+    rows = [
+        ("2026-10-26", "ok"),
+        ("2026-10-26", "same"),
+        ("2026-10-26", "same"),
+        ("2026-10-29", "ok"),
+        ("2026-10-29", "same"),
+    ]
+    assert lookback_jobs(tmp_path, "ex.monthu", rows) == [
+        ("2026-11-02", "new"),
+        ("2026-10-26", "refetch"),
+        ("2026-10-29", "refetch"),
+    ]
+
+
+def test_plan_lookback_stops_at_since(tmp_path):
+    """An outlet that starts inside the lookback window: nothing before its first day, even
+    a date the ledger has a miss for."""
+    rows = [("2026-10-30", "missing"), ("2026-10-31", "ok"), ("2026-10-31", "same")]
+    assert lookback_jobs(tmp_path, "ex.since", rows) == [
+        ("2026-11-01", "new"),
+        ("2026-11-02", "new"),
+        ("2026-10-31", "refetch"),
+    ]
+
+
+@responses.activate
+def test_run_lookback_errors_dont_crowd_out_the_range(tmp_path, engine_registry, http):
+    """An outlet that errors on every request: run_jobs stops it after 3 errors in a row,
+    and those must be the range's first fetches (which no later lookback makes), not
+    retries of older dates the ledger already has. Through run(), as a nightly calls it."""
+    responses.get(re.compile(r"https://example\.com/other/.*"), status=500)
+    store = LocalStore(tmp_path)
+    Ledger.parse("pubid\tdate\tstatus\nexample.other\t2026-10-26\terror\nexample.other\t2026-10-27\terror\n").save(
+        store
+    )
+    today = NOW.date()
+    yesterday = today - dt.timedelta(days=1)
+    report = fetch.run(engine_registry, store, yesterday, today, ["example.other"], http=http, now=NOW, lookback=True)
+    assert [(str(r.job.date), r.job.reason, r.status) for r in report.results] == [
+        ("2026-10-28", "new", "error"),
+        ("2026-10-29", "new", "error"),
+        ("2026-10-26", "retry", "error"),
+        ("2026-10-27", "retry", "skipped"),
+    ]
+    ledger = Ledger.load(store)
+    assert [e.status for e in ledger.for_puzzle("example.other", yesterday)] == ["error"]
+    assert [e.status for e in ledger.for_puzzle("example.other", today)] == ["error"]

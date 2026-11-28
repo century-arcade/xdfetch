@@ -113,7 +113,12 @@ def plan(
     `refetch` offset): a nightly's window of yesterday..today then still reaches the
     retries and re-fetches due on older dates. Those earlier dates only get the retries
     and re-fetches the ledger says are due, never a first fetch, so a date the ledger
-    has never seen (one gxd may have from elsewhere) is left alone. Not with `force`."""
+    has never seen (one gxd may have from elsewhere) is left alone. Not with `force`.
+
+    Each outlet's jobs for the range come before its earlier dates': run_jobs stops an
+    outlet after a few errors in a row, and an outlet that keeps erroring must spend
+    those on the range's first fetches, which no later lookback would make, rather than
+    on retries of dates that are already in the ledger."""
     now = now or utcnow()
     today = now.date()
     jobs: list[Job] = []
@@ -122,8 +127,7 @@ def plan(
         days = outlet.dates(start, min(end, latest))
         if lookback and not force:
             reach = max(RETRY_MISSING_DAYS, max(outlet.refetch, default=0) if refetch else 0)
-            earlier = outlet.dates(today - dt.timedelta(days=reach), min(start - dt.timedelta(days=1), latest))
-            days = earlier + days
+            days += outlet.dates(today - dt.timedelta(days=reach), min(start - dt.timedelta(days=1), latest))
         for day in days:
             if force:
                 jobs.append(Job(outlet, day, "forced"))
