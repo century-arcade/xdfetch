@@ -20,8 +20,8 @@ puzzle gets a `Meta: <prompt> ~ <ANSWER>` header with the prompt also in the not
 explanation (which names the answer) is listed as tricky, not written.
 
 A contest puzzle is served without its answers until the contest closes (Friday's, through
-Sunday night). It is written with every white square an X, a placeholder that a re-fetch
-replaces once the answers are out, and the prompt as the notes.
+Sunday night). It is written with every white square `?`, xd's square whose letter isn't known,
+which a re-fetch replaces once the answers are out, and the prompt as the notes.
 
 The payload's own date is checked against the date the file is filed under, moved by the
 row's `offset` param (days added to that date to get PZLR's; see the adapter), and its
@@ -34,7 +34,7 @@ import datetime as dt
 import json
 import re
 
-from ..xd import BLOCK, REBUS_KEYS, Clue, Puzzle, answer_at, clue_text, number_grid, plain
+from ..xd import BLOCK, REBUS_KEYS, UNKNOWN, Clue, Puzzle, answer_at, clue_text, number_grid, plain
 from . import Context, ConvertError
 
 WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
@@ -68,7 +68,7 @@ def convert(data: bytes, ctx: Context) -> Puzzle:
     withheld = not any((cell.get("answer") or "").strip() for row in grid_in for cell in row if not cell.get("isBlack"))
     if withheld:
         until = d.get("contestDeadlineAt") or "the source publishes them"
-        p.tricky.append(f"answers withheld until {until}: X placeholders until a re-fetch has them")
+        p.tricky.append(f"answers withheld until {until}: ? squares until a re-fetch has them")
 
     circled = {(r, c) for r, row in enumerate(grid_in) for c, cell in enumerate(row) if cell.get("isCircled")}
     if circled:
@@ -84,7 +84,7 @@ def convert(data: bytes, ctx: Context) -> Puzzle:
             if cell.get("isBlack"):
                 out += BLOCK
             elif not a and withheld:
-                out += "X"
+                out += UNKNOWN
             elif not a:
                 out += " "
                 p.needs_review(f"empty square at row {r} col {c}")

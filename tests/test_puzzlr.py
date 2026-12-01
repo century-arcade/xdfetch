@@ -196,7 +196,7 @@ def test_copyright_from_the_row_when_the_payload_has_none():
     assert "Copyright" not in p.headers
 
 
-def test_contest_without_answers_is_an_x_placeholder(registry):
+def test_contest_without_answers_is_unknown_squares(registry):
     body = level()
     d = body[0]["result"]["data"]["data"]
     for row in d["grid"]:
@@ -207,12 +207,12 @@ def test_contest_without_answers_is_an_x_placeholder(registry):
     d["contestDeadlineAt"] = "2026-11-01T23:59"
     d.pop("contestAnswer")  # the explanation comes with the answers, after the deadline
     _, p = convert.convert(as_json(body), ctx(registry))
-    assert all(set(row) <= {"X", "#"} for row in p.grid)
-    assert "X" in p.grid[0]
-    assert all(set(c.answer) == {"X"} for c in p.clues)
+    assert all(set(row) <= {"?", "#"} for row in p.grid)
+    assert "?" in p.grid[0]
+    assert all(set(c.answer) == {"?"} for c in p.clues)
     assert p.check() == []
     assert "Meta" not in p.headers
-    assert p.tricky == ["answers withheld until 2026-11-01T23:59: X placeholders until a re-fetch has them"]
+    assert p.tricky == ["answers withheld until 2026-11-01T23:59: ? squares until a re-fetch has them"]
     assert p.notes == PROMPT
 
 

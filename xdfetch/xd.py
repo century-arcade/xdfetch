@@ -14,6 +14,9 @@ the conventions of the public xd corpus (https://xd.saul.pw):
 - Where an outlet's titles say nothing (the `title=date` param), the title is the date,
   written "October 9, 2026" (date_title() in xdfetch.convert.ccxml).
 - A clue with no text is written [XXX]; a file without notes ends with a blank line.
+- A square whose letter isn't known is `?` (xd v4's unfilled cell), and so is each letter of
+  an answer through it: a contest served with its answers held back, whether the source says
+  so (PZLR) or fills every square with one stand-in letter (mark_placeholders()).
 
 The result passes xdlint.
 """
@@ -27,12 +30,14 @@ from dataclasses import dataclass, field
 
 BLOCK = "#"
 VOID = "_"  # a square that isn't there: outside a shaped grid, or letters printed beside it
-GRID_CHARS = re.compile(r"[^A-Za-z0-9#._]")  # what xdlint (XD002) accepts in a grid row, plus declared rebus keys
+UNKNOWN = "?"  # a square whose letter isn't known (xd v4's unfilled cell), as in a contest's held-back answers
+GRID_CHARS = re.compile(r"[^A-Za-z0-9#._?]")  # what xdlint (XD002) accepts in a grid row, plus declared rebus keys
 # Keys for rebus squares that aren't circled, in the order they're handed out: xd's puz2xd
-# order (some puzzles need over 30). Circled rebus squares take
+# order (some puzzles need over 30), less '?', which xd v4 keeps for a square whose letter isn't
+# known. Circled rebus squares take
 # lowercase letters instead. Any single printable character is a valid key (spec: "digits,
 # most symbols, and printable unicode characters"); xdlint accepts whatever the header declares.
-REBUS_KEYS = "1234567890*?@$%&+♠♥♦♣⚀⚁⚂⚃⚄⚅♟♞♝♜♛♚⅕⅖⅗⅘♳♴♵♶♷♸♹☿♀♁♂♃♄⛢♆♇⚳⚷"
+REBUS_KEYS = "1234567890*@$%&+♠♥♦♣⚀⚁⚂⚃⚄⚅♟♞♝♜♛♚⅕⅖⅗⅘♳♴♵♶♷♸♹☿♀♁♂♃♄⛢♆♇⚳⚷"
 
 HEADER_ORDER = [
     "title",
@@ -324,3 +329,33 @@ def answer_at(grid: list[str], direction: str, r: int, c: int) -> str:
         r += dr
         c += dc
     return "".join(letters)
+
+
+def mark_placeholders(p: Puzzle) -> bool:
+    """A contest served with its answers held back often comes with every square one stand-in
+    letter (a .puz of all X's or D's) and every answer that letter repeated, which would read
+    as real answers. Write those squares and answers as `?`, xd v4's square whose letter isn't
+    known, and say so for review: a puzzle whose every answer really is one letter (Slate's
+    2025-04-01 midi, all X) looks the same. A grid of rebus squares is left alone: BEQ #1152,
+    every square BLACK, is a solution. Returns whether it changed the puzzle."""
+    squares = [ch for row in p.grid for ch in row if ch not in (BLOCK, VOID)]
+    if not squares or p.headers.get("Rebus") or UNKNOWN in squares:
+        return False
+    letters = {ch.upper() for ch in squares}
+    if len(letters) != 1 or not next(iter(letters)).isascii() or not next(iter(letters)).isalpha():
+        return False
+    (letter,) = letters
+    if any(c.answer and c.answer.upper() != letter * len(c.answer) for c in p.clues):
+        return False
+    circled = any(ch.islower() for ch in squares)
+    p.grid = [re.sub(r"[^#_]", UNKNOWN, row) for row in p.grid]
+    for c in p.clues:
+        c.answer = UNKNOWN * len(c.answer)
+    if circled and p.headers.get("Special") in ("circle", "shaded"):
+        del p.headers["Special"]
+        p.tricky.append("circled squares lost: their letters aren't known")
+    p.needs_review(
+        f"every square {letter}: taken as a contest's answers held back and written as {UNKNOWN}; "
+        f"if every answer really is {letter}, put the letters back"
+    )
+    return True

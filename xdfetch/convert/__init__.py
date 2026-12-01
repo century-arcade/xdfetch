@@ -40,7 +40,7 @@ import importlib.metadata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..xd import Puzzle
+from ..xd import Puzzle, mark_placeholders
 
 PLUGIN_GROUP = "xdfetch.converters"
 
@@ -173,5 +173,6 @@ def convert(data: bytes, ctx: Context | None = None, fmt: str | None = None) -> 
                 _blame(e, name)
                 raise
             if puzzle is not None:
+                mark_placeholders(puzzle)
                 return name, puzzle
     raise UnknownFormat(f"no converter for {fmt!r}" if fmt else "no converter recognises this file")

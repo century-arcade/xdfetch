@@ -5,7 +5,7 @@ import datetime as dt
 import json
 
 import pytest
-from conftest import AUTHOR, COPYRIGHT, EXPECTED_CLUES, SOLUTION, TITLE, make_ipuz, make_puz
+from conftest import AUTHOR, COPYRIGHT, EXPECTED_CLUES, SOLUTION, TITLE, make_ipuz, make_puz, puz
 from synthetic import UCLICK, UCLICK_XD
 
 from xdfetch import convert, xd
@@ -251,3 +251,24 @@ def test_tidy_space_keeps_runs_of_spaces():
     assert xd.clue_text("<i>S</i>   L") == "{/S/}   L"
     # tabs, line breaks and no-break spaces are layout
     assert xd.tidy_space(" a\t b\r\nc\xa0\xa0d ") == "a b c  d"
+
+
+def test_one_stand_in_letter_is_unknown_squares():
+    # a contest .puz with its answers held back: every square D, every answer DDD
+    data = puz(["DDD", "D#D", "DDD"], ["Café pet", "Taxi", "Pull a barge", "Ribbon knot"], TITLE, AUTHOR, COPYRIGHT)
+    _, p = convert.convert(data)
+    assert p.grid == ["???", "?#?", "???"]
+    assert {c.answer for c in p.clues} == {"???"}
+    assert any("every square D" in note for note in p.review)
+    assert p.check() == ["no Date header"]  # '?' passes; a bare convert has no date
+
+
+def test_a_real_solution_is_not_a_placeholder():
+    _, p = convert.convert(make_puz())
+    assert p.grid == SOLUTION
+    p = xd.Puzzle(headers={"Rebus": "1=JEB"}, grid=["11", "11"], clues=[xd.Clue("A", 1, "x", "JEBJEB")])
+    assert not xd.mark_placeholders(p)  # every square the same rebus: a solution (gtd-076)
+    p = xd.Puzzle(grid=["XA", "XX"], clues=[xd.Clue("A", 1, "x", "XA")])
+    assert not xd.mark_placeholders(p)
+    p = xd.Puzzle(grid=["XX", "XX"], clues=[xd.Clue("A", 1, "x", "XENA")])
+    assert not xd.mark_placeholders(p)  # an answer that isn't the stand-in letter

@@ -77,8 +77,8 @@ def test_rebus_keys_beyond_the_digits():
     assert p.headers["Rebus"] == " ".join(f"{k}={v}" for k, v in zip(keys, values, strict=True))
     assert "".join(p.grid) == keys  # 20 values fill four rows of five exactly
     assert p.check() == []
-    assert keys[9:13] == "0*?@"
-    assert keys[17:19] == "♠♥"
+    assert keys[9:13] == "0*@$"  # never '?': xd v4 keeps it for a square whose letter isn't known
+    assert keys[16:18] == "♠♥"
 
 
 def test_rebus_keys_run_out():
