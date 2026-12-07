@@ -7,6 +7,7 @@ import pytest
 import responses
 
 from xdfetch.adapters import nyt as adapter
+from xdfetch.adapters.base import Fetched, Target
 from xdfetch.http import FetchError, NotFound
 
 DAY = dt.date(2026, 10, 28)
@@ -79,6 +80,41 @@ def test_mini_url(registry, http):
     (t,) = a.targets(DAY)
     assert t.url == "https://www.nytimes.com/svc/crosswords/v6/puzzle/mini/2026-10-28.json"
     assert t.filename == "nytimes.mini-2026-10-28.json"
+
+
+ASSET = "https://cdn.nytimes.com/2026/10/28/overlay"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 8
+GIF = b"GIF89a" + b"\0" * 8
+
+
+@responses.activate
+def test_assets_are_found_and_named_after_the_payload(registry, http):
+    """`assets` is known only once the JSON is in hand: each is a companion numbered as
+    `overlays` refers to it, with the extension of the bytes served."""
+    body = payload()
+    body["assets"] = [{"uri": f"{ASSET}-1"}, {"uri": f"{ASSET}-2"}]
+    responses.add(responses.GET, URL, json=body)
+    responses.add(responses.GET, f"{ASSET}-1", body=PNG)
+    responses.add(responses.GET, f"{ASSET}-2", body=GIF)
+    a = adapter.NytAdapter(registry["nytimes.daily"], http, secrets={})
+    (t,) = a.targets(DAY)
+    one, two = a.discovered(t, a.fetch(t))
+    assert (one.url, one.filename, one.companion) == (f"{ASSET}-1", "nytimes.daily-2026-10-28-asset-1", True)
+    assert two.filename == "nytimes.daily-2026-10-28-asset-2"
+    assert a.fetch(one).filename == "nytimes.daily-2026-10-28-asset-1.png"
+    assert a.fetch(two).filename == "nytimes.daily-2026-10-28-asset-2.gif"
+
+
+def test_discovered_without_assets_is_empty(registry, http):
+    a = adapter.NytAdapter(registry["nytimes.daily"], http, secrets={})
+    (t,) = a.targets(DAY)
+    assert a.discovered(t, Fetched(data=RAW, url=URL)) == []
+    assert a.discovered(t, Fetched(data=b"not json", url=URL)) == []
+    assert a.discovered(t, Fetched(data=json.dumps({"assets": [{"uri": ASSET}, {}]}).encode(), url=URL)) == [
+        Target(url=ASSET, filename="nytimes.daily-2026-10-28-asset-1", companion=True, note="asset 1")
+    ]
+    companion = Target(url=ASSET, filename="x", companion=True)
+    assert a.discovered(companion, Fetched(data=RAW, url=ASSET)) == []
 
 
 def test_registry_rows(registry):

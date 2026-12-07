@@ -12,6 +12,7 @@ from conftest import NOW, RAW, YESTERDAY, present
 
 from xdfetch import adapters, archive, fetch
 from xdfetch import registry as reg
+from xdfetch.adapters.base import Target
 from xdfetch.archive import Archive
 from xdfetch.http import NotFound
 from xdfetch.ledger import Entry, Ledger
@@ -151,6 +152,43 @@ def test_nothing_for_the_date_in_targets_is_a_miss(tmp_path, engine_registry, ht
     ]
     assert not report.errored
     assert present(Ledger.load(store).last_attempt("example.daily", YESTERDAY)).status == "missing"
+
+
+@responses.activate
+def test_discovered_companions_are_archived_beside_the_puzzle(tmp_path, engine_registry, http, monkeypatch):
+    """Files an adapter finds in a payload (its images, say) are archived beside it, and
+    only when the puzzle itself is archived in the run."""
+    IMAGE = "https://example.com/daily/image-1"
+
+    class WithAssets(adapters.Adapter):
+        def targets(self, date):
+            return [Target(url=DAILY, filename="ex261028.xml")]
+
+        def discovered(self, target, got):
+            return [Target(url=IMAGE, filename="ex261028-image-1", companion=True, note="image 1")]
+
+    monkeypatch.setattr(fetch.adapters, "get", lambda name: WithAssets)
+    responses.add(responses.GET, DAILY, body=RAW)
+    responses.add(responses.GET, IMAGE, body=b"\x89PNG\r\n\x1a\n")
+    store = LocalStore(tmp_path)
+    report = fetch.run(engine_registry, store, YESTERDAY, YESTERDAY, ["example.daily"], http=http, now=NOW)
+    assert [r.status for r in report.results] == ["ok", "companion"]
+    data = present(store.get(f"downloads/2026/{report.archive_name}"))
+    assert zip_names(data) == [
+        "MANIFEST.tsv",
+        "NOTES.md",
+        "example.daily/ex261028-image-1",
+        "example.daily/ex261028.xml",
+    ]
+
+    # the puzzle is already archived: it is "same", so its companion is not fetched again
+    responses.calls.reset()
+    responses.add(responses.GET, DAILY, body=RAW)
+    r = fetch.run(
+        engine_registry, store, YESTERDAY, YESTERDAY, ["example.daily"], http=http, now=NOW + dt.timedelta(hours=6)
+    )
+    assert [x.status for x in r.results] == ["same"]
+    assert [str(c.request.url) for c in responses.calls] == [DAILY]
 
 
 @responses.activate

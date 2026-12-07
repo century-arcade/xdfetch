@@ -233,6 +233,9 @@ def run_jobs(
                 modified=got.modified,
             )
             results.append(Result(job, status, detail, item))
+            # files found in what was just fetched (a payload's images): fetched after the
+            # puzzle, so a companion is kept only beside one archived in this job
+            targets.extend(adapter.discovered(target, got))
     return results
 
 

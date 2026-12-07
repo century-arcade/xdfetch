@@ -7,7 +7,8 @@ outlet served a .puz. Converting to .xd is a separate step; adapters never impor
 converter.
 
 To add a transport: subclass Adapter, set `name`, implement `targets()` and, if the
-default GET isn't enough, `fetch()`. A built-in adapter is listed in adapters/__init__.py;
+default GET isn't enough, `fetch()`; `discovered()` is for files found in what a fetch
+returns (a payload's images, say). A built-in adapter is listed in adapters/__init__.py;
 one from another package is registered under the `xdfetch.adapters` entry-point group
 (see adapters/__init__.py).
 """
@@ -77,6 +78,12 @@ class Adapter:
     def targets(self, date: dt.date) -> list[Target]:
         """The file(s) to fetch for this date. Usually one."""
         raise NotImplementedError
+
+    def discovered(self, target: Target, got: Fetched) -> list[Target]:
+        """More targets found in what `target` fetched (a payload's images, say), fetched
+        after it. A companion returned here is kept only beside a puzzle archived in this
+        job, since `targets()` can't list it up front."""
+        return []
 
     def fetch(self, target: Target) -> Fetched:
         """GET the target. Adapters override this when the bytes need unwrapping
