@@ -179,6 +179,7 @@ def test_registry_rows(registry):
         "dash": "--",
         "endash": "-",
         "quotes": "repair",
+        "amp": "repair",
     }
     assert sheffer.params["author"] == "Eugene Sheffer"
     assert sheffer.params["feed"] == "hearst_eugene-sheffer-crossword"
@@ -233,10 +234,24 @@ def test_dropped_clue_is_tricky_and_placeholdered(registry):
 
 
 def test_unbalanced_quotes_are_tricky(registry):
-    raw = RAW.replace("“ Wise” herb".encode(), "“Didn’t I tell you?".encode())
+    raw = RAW.replace("“ Wise” herb".encode(), "“Didn't I tell you?".encode())
     _, p = convert.convert(raw, ctx(registry))
     assert p.tricky == ["A4: unbalanced quotation marks: \"Didn't I tell you?"]
     assert p.review == []
+
+
+def test_amp_is_repaired():
+    """King writes every & as `and` ("RandB singer"); a word with and inside it is left."""
+    d = king()
+    d["data"]["crossword"][0]["clues"][0]["clue"][2]["_"] = "RandB singer, Grand Candy, Texas AandM"
+    raw = as_bytes(d)
+
+    def a5(params):
+        _, p = convert.convert(raw, convert.Context("x", DAY, "f", params=params))
+        return next(c.text for c in p.clues if (c.direction, c.number) == ("A", 5))
+
+    assert a5({}) == "RandB singer, Grand Candy, Texas AandM"
+    assert a5({"amp": "repair"}) == "R&B singer, Grand Candy, Texas A&M"
 
 
 def test_feed_date_differs(registry):
