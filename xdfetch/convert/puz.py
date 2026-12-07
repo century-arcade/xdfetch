@@ -2,11 +2,16 @@
 `ams.cdn.arkadiumhosted.com/assets/gamesfeed/.../mini/puzzle_YYMMDD.puz`). Read, never written.
 
 The layout (the reverse-engineered format, as puz.py and xd's puz2xd read it): a 0x34-byte
-header (magic `ACROSS&DOWN\\0` at 0x02, width at 0x2C, height at 0x2D, clue count at 0x2E,
-scrambled flag at 0x32), the solution and the solver's grid (width x height bytes each, `.` a
-block), then NUL-terminated strings in Latin-1: title, author, copyright, the clues in grid
-order (for each numbered square, its across clue before its down), notes. After them, tagged
-sections: GRBS + RTBL (rebus squares), GEXT (0x80 = circled).
+header (magic `ACROSS&DOWN\\0` at 0x02, the solution's checksum at 0x1E, width at 0x2C,
+height at 0x2D, clue count at 0x2E, solution state at 0x32), the solution and the solver's
+grid (width x height bytes each, `.` a block), then NUL-terminated strings in Latin-1: title,
+author, copyright, the clues in grid order (for each numbered square, its across clue before
+its down), notes. After them, tagged sections: GRBS + RTBL (rebus squares), GEXT (0x80 =
+circled).
+
+The solution state is 0x0004 when the solution is locked: scrambled with a 4-digit key.
+Writers put junk in that field, so only 0x0004 counts; a locked solution is unlocked by
+trying every key against the checksum stored at 0x1E, as puz.py does with a key it is given.
 
 Checksums are not checked: feeds serve some files whose stored checksums are wrong but
 whose content is sound. Text goes through xd's mojibake repair,
@@ -18,6 +23,7 @@ params: `title=date` (the title is the date, "October 9, 2026"), as in ccxml.
 
 from __future__ import annotations
 
+import string
 import struct
 
 from ..xd import BLOCK, REBUS_KEYS, Clue, Puzzle, clue_text, number_grid, plain
@@ -25,6 +31,7 @@ from . import Context, ConvertError
 from .ccxml import date_title
 
 MAGIC = b"ACROSS&DOWN\0"
+LOCKED = 0x0004
 
 
 def sniff(data: bytes) -> bool:
@@ -44,16 +51,91 @@ def _sections(data: bytes, pos: int) -> dict[bytes, bytes]:
     return out
 
 
+# --- unlocking a scrambled solution, the inverse of puz.py's scramble ---
+
+
+def _square(s: str, w: int, h: int) -> str:
+    """The grid read column by column (puz.py's square())."""
+    return "".join(s[r * w + c] for c in range(w) for r in range(h))
+
+
+def _no_blocks(s: str) -> str:
+    return s.replace(".", "")
+
+
+def _restore(source: str, target: str) -> str:
+    """Put `target` back in the squares of `source` that are not blocks."""
+    it = iter(target)
+    return "".join(c if c == "." else next(it) for c in source)
+
+
+def _shift(s: str, digits: list[int]) -> str:
+    atoz = string.ascii_uppercase
+    return "".join(atoz[(atoz.index(c) + digits[i % 4]) % 26] for i, c in enumerate(s))
+
+
+def _unscramble_string(s: str, key: int) -> str:
+    """Undo puz.py's scramble_string() for one key: each digit unshuffles, unrotates, unshifts."""
+    digits = [int(c) for c in f"{key:04d}"]
+    for k in reversed(digits):
+        s = s[1::2] + s[::2]  # unshuffle
+        s = s[len(s) - k :] + s[: len(s) - k]
+        s = _shift(s, [-d for d in digits])
+    return s
+
+
+def _unscramble(s: str, w: int, h: int, key: int) -> str:
+    sq = _square(s, w, h)
+    return _square(_restore(sq, _unscramble_string(_no_blocks(sq), key)), h, w)
+
+
+def _cksum(data: bytes) -> int:
+    cksum = 0
+    for b in data:
+        lowbit = cksum & 1
+        cksum >>= 1
+        if lowbit:
+            cksum |= 0x8000
+        cksum = (cksum + b) & 0xFFFF
+    return cksum
+
+
+def _solution_cksum(solution: str, w: int, h: int) -> int:
+    """The checksum a locked file stores: that of the plain solution, column by column."""
+    return _cksum(_no_blocks(_square(solution, w, h)).encode("latin-1"))
+
+
+def _unlock(solution: str, w: int, h: int, cksum: int) -> str:
+    """The plain solution, if exactly one key matches the checksum a locked file stores.
+
+    Keys are 1000-9999, as in puz.py. Two keys can scramble to solutions with the same
+    checksum, so an ambiguous file is refused rather than guessed.
+    """
+    if not set(solution) <= set(string.ascii_uppercase + "."):
+        raise ConvertError("the solution is locked and is not plain A-Z letters")
+    matches = []
+    for key in range(1000, 10000):
+        candidate = _unscramble(solution, w, h, key)
+        if _solution_cksum(candidate, w, h) == cksum:
+            matches.append(candidate)
+    if not matches:
+        raise ConvertError("the solution is locked and no key unlocks it")
+    if len(matches) > 1:
+        raise ConvertError(f"the solution is locked and {len(matches)} keys unlock it")
+    return matches[0]
+
+
 def convert(data: bytes, ctx: Context) -> Puzzle:
     if not sniff(data) or len(data) < 0x34:
         raise ConvertError("not an Across Lite file")
     w, h = data[0x2C], data[0x2D]
     (nclues,) = struct.unpack_from("<H", data, 0x2E)
-    (scrambled,) = struct.unpack_from("<H", data, 0x32)
-    if scrambled:
-        raise ConvertError("the solution is scrambled")
+    (state,) = struct.unpack_from("<H", data, 0x32)
     n = w * h
     solution = data[0x34 : 0x34 + n].decode("latin-1")
+    if state == LOCKED:
+        (cksum,) = struct.unpack_from("<H", data, 0x1E)
+        solution = _unlock(solution, w, h, cksum)
     pos = 0x34 + 2 * n
     strings = []
     for _ in range(3 + nclues + 1):

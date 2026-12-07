@@ -4,7 +4,7 @@ import datetime as dt
 import struct
 
 import pytest
-from synthetic import CCXML, CCXML_XD, FOUR_PUZ_XD, four_puz, puz_section
+from synthetic import CCXML, CCXML_XD, FOUR_PUZ_XD, four_puz, puz_scramble, puz_section
 
 from xdfetch import convert
 from xdfetch.convert import ccxml, puz, uclick
@@ -256,11 +256,31 @@ def test_puz_rebus_without_its_table_entry():
         convert.convert(four_puz(extra), ctx())
 
 
-def test_puz_scrambled_is_refused():
+def test_puz_junk_solution_state_is_ignored():
+    """A publisher's generator leaves junk in the field a writer is meant to compute."""
     raw = bytearray(four_puz())
-    raw[0x32] = 4
-    with pytest.raises(convert.ConvertError):
+    struct.pack_into("<H", raw, 0x32, 0x0031)
+    _, p = convert.convert(bytes(raw), ctx())
+    assert p.to_xd() == FOUR_PUZ_XD
+
+
+def test_puz_locked_solution_is_unlocked():
+    _, p = convert.convert(puz_scramble(four_puz(), 1234), ctx())
+    assert p.check() == []
+    assert p.to_xd() == FOUR_PUZ_XD
+
+
+def test_puz_locked_without_a_matching_key_is_refused():
+    raw = bytearray(puz_scramble(four_puz(), 1234))
+    struct.pack_into("<H", raw, 0x1E, 1)  # no key checksums to 1
+    with pytest.raises(convert.ConvertError, match="no key unlocks it"):
         convert.convert(bytes(raw), ctx())
+
+
+def test_puz_locked_with_two_matching_keys_is_refused():
+    raw = puz_scramble(four_puz(), 1000)  # 1000 and 4319 checksum the same
+    with pytest.raises(convert.ConvertError, match="2 keys unlock it"):
+        convert.convert(raw, ctx())
 
 
 def test_puz_too_few_clues():
