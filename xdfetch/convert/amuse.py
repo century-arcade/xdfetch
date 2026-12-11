@@ -68,7 +68,7 @@ def split_author(author: str) -> tuple[str, str]:
     m = re.match(r"^(.*?)\s*/\s*Ed(?:ited|\.)?\s*(?:by\s+)?(.+)$", author, flags=re.I)
     if m:
         return m.group(1).strip(), m.group(2).strip()
-    m = re.match(r"^(.*?)\s*[,;]\s*(?:edited by|ed\.)\s+(.+)$", author, flags=re.I)
+    m = re.match(r"^(.*?)\s*[,;]\s*(?:edited by|ed\.(?:\s*by)?)\s+(.+)$", author, flags=re.I)
     if m:
         return m.group(1).strip(), m.group(2).strip()
     return author.strip(), ""

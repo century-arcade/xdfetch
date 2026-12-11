@@ -413,6 +413,8 @@ def test_split_author():
     assert converter.split_author("Ann Setter") == ("Ann Setter", "")
     assert converter.split_author("Ann Setter, Ed. Cy Editor") == ("Ann Setter", "Cy Editor")
     assert converter.split_author("Ann Setter & Bo Builder, Ed. Cy Editor") == ("Ann Setter & Bo Builder", "Cy Editor")
+    assert converter.split_author("Ann Setter, ed. by Cy Editor") == ("Ann Setter", "Cy Editor")
+    assert converter.split_author("Ann Setter, Ed. Byron Editor") == ("Ann Setter", "Byron Editor")
     # a constructor called Ed is not an editor
     assert converter.split_author("Ed Sessa") == ("Ed Sessa", "")
     assert converter.split_author("Ann Setter, Ed Sessa") == ("Ann Setter, Ed Sessa", "")
