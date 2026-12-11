@@ -411,7 +411,58 @@ def test_split_author():
     assert converter.split_author("Ann Setter / Edited by Cy Editor") == ("Ann Setter", "Cy Editor")
     assert converter.split_author("Ann Setter, edited by Cy Editor") == ("Ann Setter", "Cy Editor")
     assert converter.split_author("Ann Setter") == ("Ann Setter", "")
+    assert converter.split_author("Ann Setter, Ed. Cy Editor") == ("Ann Setter", "Cy Editor")
+    assert converter.split_author("Ann Setter & Bo Builder, Ed. Cy Editor") == ("Ann Setter & Bo Builder", "Cy Editor")
+    # a constructor called Ed is not an editor
+    assert converter.split_author("Ed Sessa") == ("Ed Sessa", "")
+    assert converter.split_author("Ann Setter, Ed Sessa") == ("Ann Setter, Ed Sessa", "")
+    assert converter.split_author("Ed Sessa, Ed. Cy Editor") == ("Ed Sessa", "Cy Editor")
     assert converter.normalise_author("By A & B") == "A and B"
+
+
+def dashed(d):
+    """The puzzle with its blocks written "-", as some outlets' payloads have them."""
+    d["box"] = [["-" if cell == "\x00" else cell for cell in col] for col in d["box"]]
+    return d
+
+
+def test_dash_blocks_convert_like_nul_blocks():
+    d = dashed(amuse())
+    d["cellInfos"].append({"x": 1, "y": 1, "bgColor": "#000000"})  # styling on a block
+    _, p = convert.convert(as_bytes(d), convert.Context(LAT, YESTERDAY, "f"))
+    assert p.check() == []
+    assert p.tricky == []
+    assert p.to_xd() == AMUSE_XD
+
+
+def test_dash_inside_an_answer_is_a_rebus_square():
+    d = dashed(amuse())
+    d["box"][4][4] = "-"  # the last square of FLYE* and ERRO*: in two answers
+    _, p = convert.convert(as_bytes(d), convert.Context(LAT, YESTERDAY, "f"))
+    assert p.tricky == []
+    assert p.headers["Rebus"] == "1=-"
+    assert p.grid == ["DRAKE", "W#B#R", "AMbER", "R#E#O", "FLYE1"]
+    assert [c.answer for c in p.clues if c.direction == "A"] == ["DRAKE", "AMBER", "FLYE-"]
+
+
+def test_uncovered_squares_that_are_not_blocks():
+    # a letter or digit no clue runs through stays a square; so does an empty one
+    d = amuse()
+    d["box"][1][1], d["box"][3][1], d["box"][1][3] = "Q", "7", ""
+    _, p = convert.convert(as_bytes(d), convert.Context(LAT, YESTERDAY, "f"))
+    assert p.grid[1] == "WQB1R"
+    assert p.grid[3] == "R E#O"
+
+
+def test_subtitle_drop_param():
+    d = {**amuse(), "subtitle": "Stray clue text", "description": "Made up for the tests."}
+    _, p = convert.convert(as_bytes(d), convert.Context(LAT, YESTERDAY, "f"))
+    assert p.notes == "Stray clue text\nMade up for the tests."
+    ctx = convert.Context(LAT, YESTERDAY, "f", params={"subtitle": "drop"})
+    _, p = convert.convert(as_bytes(d), ctx)
+    assert p.notes == "Made up for the tests."
+    _, p = convert.convert(as_bytes({**d, "description": ""}), ctx)
+    assert p.notes == ""
 
 
 def test_tricky_cases():

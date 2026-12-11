@@ -5,7 +5,10 @@ The fields used:
   title, author, copyright, description, subtitle      headers and notes
   publishTime (ms), publishTimeZone                   checked against the puzzle's date
   w, h, box[col][row]                                 the grid: "\\x00" is a block, "" an empty
-                                                      square, several characters a rebus
+                                                      square, several characters a rebus. Some
+                                                      outlets write a block as "-": a square
+                                                      with no letter or digit that no clue's
+                                                      answer runs through is a block too
   cellInfos[{x, y, isCircled, bgColor, fgColor,        circles and shading; bars, voids and
              rightWall, bottomWall, isVoid}]           images are listed as tricky
   preRevealIdxs[col][row]                             squares filled in from the start: tricky
@@ -14,7 +17,7 @@ The fields used:
                                                       media[{URL, mediaType}] is a picture clue
   unlinkGridAndClues, clueSections, puzzleType        anything unusual needs review or is tricky
 
-A byline "A / Ed. B" (or "A, edited by B") splits into Author and Editor; "A & B" becomes
+A byline "A / Ed. B" (or "A, edited by B", or "A, Ed. B") splits into Author and Editor; "A & B" becomes
 "A and B". Circled letters are lowercase with `Special: circle`, shaded ones lowercase with
 `Special: shaded` (both kinds at once is tricky: the shading is kept as circles). A rebus
 square gets a digit key, or a lowercase letter key when it is circled or shaded. The
@@ -35,6 +38,8 @@ Outlet conventions come from ctx.params:
                   puzzle's year
   date_title=weekday  title an untitled puzzle "Wednesday, October 28, 2026" instead of
                   "October 28, 2026"
+  subtitle=drop   leave the payload's subtitle out of the notes, for an outlet whose subtitle
+                  field holds text its player never shows; the description is still kept
 """
 
 from __future__ import annotations
@@ -63,10 +68,33 @@ def split_author(author: str) -> tuple[str, str]:
     m = re.match(r"^(.*?)\s*/\s*Ed(?:ited|\.)?\s*(?:by\s+)?(.+)$", author, flags=re.I)
     if m:
         return m.group(1).strip(), m.group(2).strip()
-    m = re.match(r"^(.*?)\s*[,;]\s*edited by\s+(.+)$", author, flags=re.I)
+    m = re.match(r"^(.*?)\s*[,;]\s*(?:edited by|ed\.)\s+(.+)$", author, flags=re.I)
     if m:
         return m.group(1).strip(), m.group(2).strip()
     return author.strip(), ""
+
+
+def block_cells(d: dict, w: int, h: int) -> set[tuple[int, int]]:
+    """The (row, col) of every block: a "\\x00" square, or a square with no letter or digit
+    in it (some outlets write "-") that no placedWords answer runs through. The same mark
+    inside an answer is part of the answer, a rebus square."""
+    box = d["box"]
+    covered: set[tuple[int, int]] = set()
+    for pw in d["placedWords"]:
+        try:
+            x, y, n = int(pw["x"]), int(pw["y"]), int(pw.get("nBoxes") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        across = pw.get("acrossNotDown", pw.get("direction") == "E")
+        covered.update((y, x + i) if across else (y + i, x) for i in range(n))
+    blocks = set()
+    for r in range(h):
+        for c in range(w):
+            cell = box[c][r]
+            unused_mark = cell and (r, c) not in covered and not any(ch.isalnum() for ch in cell)
+            if cell == BLOCK_CELL or unused_mark:
+                blocks.add((r, c))
+    return blocks
 
 
 def normalise_author(author: str) -> str:
@@ -119,6 +147,8 @@ def convert(data: bytes, ctx: Context) -> Puzzle:
     if ctx.date and published and published != ctx.date + dt.timedelta(days=offset):
         p.tricky.append(f"payload publishTime is {published}, file dated {ctx.date}")
 
+    blocks = block_cells(d, w, h)
+
     # cell marks
     circled: set[tuple[int, int]] = set()
     shaded: set[tuple[int, int]] = set()
@@ -128,7 +158,7 @@ def convert(data: bytes, ctx: Context) -> Puzzle:
         x, y = ci.get("x"), ci.get("y")
         if not (isinstance(x, int) and isinstance(y, int)) or isinstance(x, bool) or isinstance(y, bool):
             continue  # a cellInfo without usable coordinates marks no cell
-        is_block = 0 <= x < w and 0 <= y < h and box[x][y] == BLOCK_CELL
+        is_block = (y, x) in blocks
         if ci.get("isCircled"):
             circled.add((y, x))
         if ci.get("bgColor") and not is_block:  # a bgColor on a block is styling
@@ -178,7 +208,7 @@ def convert(data: bytes, ctx: Context) -> Puzzle:
         row = []
         for c in range(w):
             cell = box[c][r]
-            if cell == BLOCK_CELL:
+            if (r, c) in blocks:
                 row.append(BLOCK)
             elif cell == "":
                 row.append(" ")
@@ -236,7 +266,8 @@ def convert(data: bytes, ctx: Context) -> Puzzle:
     if not p.clues:
         raise ConvertError("no clues")
 
-    notes = [plain(d.get(k) or "") for k in ("subtitle", "description")]
+    note_fields = ("description",) if params.get("subtitle") == "drop" else ("subtitle", "description")
+    notes = [plain(d.get(k) or "") for k in note_fields]
     p.notes = "\n".join(n for n in notes if n)
     return p
 
