@@ -4,10 +4,11 @@ import datetime as dt
 import struct
 
 import pytest
-from synthetic import CCXML, CCXML_XD, FOUR_PUZ_XD, four_puz, puz_section
+from synthetic import CCXML, CCXML_XD, FOUR_PUZ_XD, four_puz, puz, puz_section
 
 from xdfetch import convert
-from xdfetch.convert import ccxml, puz, uclick
+from xdfetch.convert import ccxml, uclick
+from xdfetch.convert import puz as puz_converter
 
 DAY = dt.date(2026, 10, 9)
 TITLE_IS_DATE = {"title": "date"}
@@ -22,7 +23,7 @@ def ctx(day=DAY, params=TITLE_IS_DATE):
 
 def test_sniff():
     assert ccxml.sniff(CCXML)
-    assert puz.sniff(four_puz())
+    assert puz_converter.sniff(four_puz())
     assert not uclick.sniff(CCXML)  # its <crossword> is nested in <crossword-compiler>
     assert convert.detect(CCXML) == "ccxml"
     assert convert.detect(four_puz()) == "puz"
@@ -268,3 +269,87 @@ def test_puz_too_few_clues():
     struct.pack_into("<H", raw, 0x2E, 7)
     with pytest.raises(convert.ConvertError, match="7 clues for 8 slots"):
         convert.convert(bytes(raw), ctx())
+
+
+# DON'T across and I'M down share a square that holds an apostrophe
+SYMBOL_ROWS = ["###I#", "DON'T", "###M#"]
+SYMBOL_PUZ_XD = """\
+Title: October 9, 2026
+Author: Ann Setter
+Copyright: Arkadium
+Date: 2026-10-09
+Rebus: 1='
+
+
+###I#
+DON1T
+###M#
+
+
+A2. Refusal, contracted ~ DON'T
+
+D1. Being, contracted ~ I'M
+
+"""
+
+
+def symbol_puz(square: str = "'", top: str = "I", extra: bytes = b"") -> bytes:
+    """A 3x5 .puz whose crossing square holds `square` (any byte, set in the file itself:
+    the helper reads # as a block), with `top` in the square above it."""
+    rows = ["###" + top + "#", "DON'T", "###M#"]
+    raw = bytearray(
+        puz(rows, ["Being, contracted", "Refusal, contracted"], "Mini 102", "Ann Setter", "Arkadium", extra=extra)
+    )
+    raw[0x34 + 8 : 0x34 + 9] = square.encode("latin-1")
+    return bytes(raw)
+
+
+@pytest.mark.parametrize("square", ["'", "\x92"])  # the second is cp1252's curly apostrophe
+def test_puz_apostrophe_square_is_a_rebus_of_itself(square):
+    fmt, p = convert.convert(symbol_puz(square), ctx())
+    assert fmt == "puz"
+    assert p.tricky == []
+    assert p.check() == []
+    assert p.to_xd() == SYMBOL_PUZ_XD
+
+
+@pytest.mark.parametrize("square", ["!", "&", "/", "#", "_", "\xc9"])  # the last is É
+def test_puz_other_symbol_squares(square):
+    _, p = convert.convert(symbol_puz(square), ctx())
+    assert p.headers["Rebus"] == f"1={square}"
+    assert p.grid == ["###I#", "DON1T", "###M#"]
+    assert [(c.direction, c.number, c.answer) for c in p.clues] == [("D", 1, f"I{square}M"), ("A", 2, f"DON{square}T")]
+    assert p.review == []
+    assert p.check() == []
+
+
+@pytest.mark.parametrize(("square", "note"), [("-", "Across Lite also writes"), ("?", "isn't known")])
+def test_puz_ambiguous_symbol_squares_are_held_for_review(square, note):
+    _, p = convert.convert(symbol_puz(square), ctx())
+    assert p.headers["Rebus"] == f"1={square}"
+    assert p.grid[1] == "DON1T"
+    (held,) = p.review
+    assert "row 2, column 4" in held
+    assert note in held
+
+
+@pytest.mark.parametrize("square", ["\x00", "\x07", " ", "\x7f", "\x81", "\xa0", ":"])
+def test_puz_garbage_square_is_refused(square):
+    with pytest.raises(convert.ConvertError, match="row 2, column 4"):
+        convert.convert(symbol_puz(square), ctx())
+
+
+def test_puz_symbol_key_avoids_a_digit_square():
+    _, p = convert.convert(symbol_puz(top="1"), ctx())
+    assert p.headers["Rebus"] == "2='"
+    assert p.grid == ["###1#", "DON2T", "###M#"]
+    assert "D1. Being, contracted ~ 1'M" in p.to_xd()
+
+
+def test_puz_symbol_square_beside_a_rebus_square():
+    grbs = bytes(1 if i == 5 else 0 for i in range(15))  # the D of DON'T is rebus entry 0
+    extra = puz_section(b"GRBS", grbs) + puz_section(b"RTBL", b" 0:DD;")
+    _, p = convert.convert(symbol_puz(extra=extra), ctx())
+    assert p.headers["Rebus"] == "1=DD 2='"
+    assert p.grid[1] == "1ON2T"
+    assert "A2. Refusal, contracted ~ DDON'T" in p.to_xd()
