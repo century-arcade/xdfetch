@@ -729,4 +729,4 @@ def test_fetch_with_two_uid_cookies_on_the_host_uses_the_sets_own(registry, http
     a = adapter.AmuseAdapter(registry[LAT], http)
     (t,) = a.targets(YESTERDAY)
     a.fetch(t)
-    assert f"fvlt={adapter.fvlt('latimes', 'tca261028', 'abc-123')}" in responses.calls[-1].request.url
+    assert f"fvlt={adapter.fvlt('latimes', 'tca261028', 'abc-123')}" in (responses.calls[-1].request.url or "")
