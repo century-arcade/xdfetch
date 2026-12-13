@@ -102,7 +102,7 @@ class AmuseAdapter(Adapter):
             url = f"{self.host}/date-picker?set={self.set_q}"
             r = self.http.get(url, interval=self.interval)
             self._picker = parse_params(r.text, url)
-            self._uid = r.cookies.get("uid") or self.http.session(url).cookies.get("uid") or ""
+            self._uid = uid_cookie(r.cookies, url) or uid_cookie(self.http.session(url).cookies, url)
         return self._picker
 
     def load_token(self) -> str:
@@ -234,7 +234,7 @@ class AmuseAdapter(Adapter):
     def fetch(self, target: Target) -> Fetched:
         pid = dict(parse_qsl(urlsplit(target.url).query))["id"]
         token = self.load_token()
-        uid = self._uid or self.http.session(self.host).cookies.get("uid") or ""
+        uid = self._uid or uid_cookie(self.http.session(self.host).cookies, self.host)
         url = f"{target.url}&loadToken={token}"
         if uid:
             url += f"&fvlt={fvlt(self.set, pid, uid)}"
@@ -281,6 +281,32 @@ def parse_params(page: str, url: str) -> dict[str, Any]:
     if not isinstance(params, dict):
         raise FetchError("params script is not a JSON object", url=url)
     return params
+
+
+def uid_cookie(jar, url: str) -> str:
+    """The `uid` cookie a request to `url` would send, or "".
+
+    One host serves many outlets, each under its own path, and a jar can hold a `uid` for each
+    (and one for the parent domain). `jar.get("uid")` raises when there are several, so the
+    cookies are matched by hand: the host's own, and of those the one with the longest path.
+    """
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    path = parts.path or "/"
+    best = None
+    for c in jar:
+        if c.name != "uid":
+            continue
+        domain = (c.domain or "").lstrip(".")
+        if domain and host != domain and not host.endswith("." + domain):
+            continue
+        cpath = (c.path or "/").rstrip("/")
+        if cpath and path != cpath and not path.startswith(cpath + "/"):
+            continue
+        rank = (len(cpath), len(domain))
+        if best is None or rank > best[0]:
+            best = (rank, c.value)
+    return (best[1] or "") if best else ""
 
 
 def fvlt(set_name: str, puzzle_id: str, uid: str) -> str:

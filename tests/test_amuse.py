@@ -698,3 +698,35 @@ def test_undated_fallback_accepts_an_abbreviated_month(registry, http):
     )
     with pytest.raises(NotFound, match="isn't titled November 4"):
         a.targets(dt.date(2026, 11, 4))
+
+
+def test_uid_cookie_picks_the_one_for_the_url_when_a_host_holds_several(http):
+    jar = http.session(HOST).cookies
+    host = HOST.split("//")[1].split("/")[0]
+    jar.set("uid", "parent", domain=".amuselabs.com", path="/")
+    jar.set("uid", "other", domain=host, path="/other")
+    jar.set("uid", "mine", domain=host, path="/" + HOST.split("/", 3)[3])
+    with pytest.raises(Exception, match="multiple cookies"):
+        jar.get("uid")  # what the adapter did before
+    assert adapter.uid_cookie(jar, f"{HOST}/date-picker?set=latimes") == "mine"
+    assert adapter.uid_cookie(jar, HOST) == "mine"
+    assert adapter.uid_cookie(jar, f"https://{host}/third/date-picker") == "parent"
+    assert adapter.uid_cookie(jar, "https://example.com/x") == ""
+
+
+@responses.activate
+def test_fetch_with_two_uid_cookies_on_the_host_uses_the_sets_own(registry, http):
+    responses.add(
+        responses.GET,
+        f"{HOST}/date-picker?set=latimes",
+        body=picker_page([("tca261028", "t", amuse_ms(YESTERDAY))]),
+    )
+    responses.add(responses.GET, f"{HOST}/crossword", body=puzzle_page(RAW.decode()))
+    host = HOST.split("//")[1].split("/")[0]
+    jar = http.session(HOST).cookies
+    jar.set("uid", "other", domain=host, path="/other")
+    jar.set("uid", "abc-123", domain=host, path="/" + HOST.split("/", 3)[3])
+    a = adapter.AmuseAdapter(registry[LAT], http)
+    (t,) = a.targets(YESTERDAY)
+    a.fetch(t)
+    assert f"fvlt={adapter.fvlt('latimes', 'tca261028', 'abc-123')}" in responses.calls[-1].request.url
