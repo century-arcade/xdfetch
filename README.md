@@ -212,8 +212,10 @@ Three more fetch from platforms that also carry several outlets' puzzles:
 
 - `gamedist`, GameDistribution's crossword feeds (King Features' puzzles): `feed` is the
   feed's slug. The rows also set how the puzzle is written: `author` (a fixed byline),
-  `dash` and `endash` (what to write for an em or en dash in a clue) and `quotes=repair`
-  (a space after a clue's opening quote mark removed, unbalanced quote marks noted).
+  `dash` and `endash` (what to write for an em or en dash in a clue), `quotes=repair`
+  (a space after a clue's opening quote mark removed, unbalanced quote marks noted) and
+  `amp=repair` (`and` written for an ampersand between two capitals or digits put back:
+  "RandB" becomes "R&B").
 - `puzzlr`, PZLR: `tenant` is the publisher's slug, and `offset` the days added to the
   date asked for to get the date PZLR files the puzzle under. `copyright` is written when
   the puzzle carries none.

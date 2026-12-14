@@ -41,6 +41,8 @@ Outlet conventions come from ctx.params:
              and a clue with an odd number of double quotes is listed as tricky: King
              Features' files drop closing marks and cut clues short ('"Auld Lang'), which
              takes a person to mend.
+  amp        `repair`: `and` between two capitals or digits is put back as `&` ("RandB" for
+             R&B): King Features' files write every ampersand that way.
 
 Not done: King Features' data keeps the hyphen that broke a word for a newspaper column
 ("Appor-tions"), a few clues a year. Telling one from a real compound ("lead-in",
@@ -312,6 +314,10 @@ def build(doc: dict, ctx: Context) -> Puzzle:
             if slot is None or slot != (path[0][1] - 1, path[0][0] - 1):
                 p.needs_review(f"{direction}{number}: the file's numbering differs from the grid's")
             text = clue_text(dashes(raw, params.get("dash"), params.get("endash")))
+            if params.get("amp") == "repair":
+                # King writes every & as `and`: "RandB singer", "Texas AandM". A word with
+                # and inside it (Grand, Candy) has a lowercase letter beside it.
+                text = re.sub(r"(?<=[A-Z0-9])and(?=[A-Z0-9])", "&", text)
             if params.get("quotes") == "repair":
                 text = re.sub(r'^" (?=\S)', '"', text)  # a space inside the opening mark ('" -- Kapital')
                 if text.count('"') % 2:
