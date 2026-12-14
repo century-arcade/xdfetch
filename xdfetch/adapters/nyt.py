@@ -11,7 +11,10 @@ warning once and makes the request without the cookie; it doesn't decide beforeh
 whether the fetch can work. Either way the fetch is judged by what comes back: the payload
 must be for the date asked for and its cells must carry answers, and one that isn't or
 doesn't is an error.
-The file is returned exactly as served, named <id>-YYYY-MM-DD.json.
+The file is returned exactly as served, named <id>-YYYY-MM-DD.json. The payload's `assets`
+(a picture or an animation shown over the grid, which `body[0].overlays` refers to by
+number from 1) are fetched too and kept beside it, named <id>-YYYY-MM-DD-asset-<n> with
+the extension of the bytes served (png, gif).
 
 The Times rewrites clues after the day of publication; set `refetch` on the row.
 """
@@ -28,6 +31,15 @@ from .base import Adapter, Fetched, Target
 log = logging.getLogger("xdfetch")
 
 BASE = "https://www.nytimes.com/svc/crosswords/v6/puzzle"
+
+
+def image_ext(data: bytes) -> str:
+    """The extension for a picture served without one, from its first bytes; '' if unknown."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return ""
 
 
 class NytAdapter(Adapter):
@@ -51,8 +63,35 @@ class NytAdapter(Adapter):
                 self._warned = True
         return [Target(url=url, filename=f"{self.outlet.id}-{date.isoformat()}.json", cookies=cookies)]
 
+    def discovered(self, target: Target, got: Fetched) -> list[Target]:
+        """The payload's `assets`, kept beside the JSON: a picture or animation over the
+        grid. `body[0].overlays` refers to them by number, from 1, so each is named after
+        the payload with its number."""
+        if target.companion:
+            return []
+        try:
+            body = json.loads(got.data)
+        except ValueError:
+            return []
+        assets = body.get("assets") if isinstance(body, dict) else None
+        if not isinstance(assets, list):
+            return []
+        stem = target.filename.removesuffix(".json")
+        found = []
+        for n, asset in enumerate(assets, 1):
+            uri = asset.get("uri") if isinstance(asset, dict) else None
+            if uri:
+                found.append(Target(url=uri, filename=f"{stem}-asset-{n}", companion=True, note=f"asset {n}"))
+        return found
+
     def fetch(self, target: Target) -> Fetched:
         got = super().fetch(target)
+        if target.companion:
+            # assets are served without an extension; name each by what it is
+            ext = image_ext(got.data)
+            if ext:
+                got.filename = f"{target.filename}.{ext}"
+            return got
         try:
             body = json.loads(got.data)
         except ValueError as e:
