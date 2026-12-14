@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import string
 import struct
 
 FIVE = ["DRAKE", "W#B#R", "AMBER", "R#E#O", "FLYE*"]  # * is the rebus square
@@ -555,6 +556,51 @@ def puz(
 
 def puz_section(tag: bytes, body: bytes) -> bytes:
     return tag + struct.pack("<HH", len(body), 0) + body + b"\0"
+
+
+def _puz_cksum(data: bytes) -> int:
+    """The rolling 16-bit checksum .puz files store."""
+    cksum = 0
+    for b in data:
+        lowbit = cksum & 1
+        cksum >>= 1
+        if lowbit:
+            cksum |= 0x8000
+        cksum = (cksum + b) & 0xFFFF
+    return cksum
+
+
+def _puz_transpose(s: str, w: int, h: int) -> str:
+    return "".join(s[r * w + c] for c in range(w) for r in range(h))
+
+
+def _puz_scramble_string(s: str, key: int) -> str:
+    """puz.py's scramble_string(): shift, rotate and shuffle for each digit of the key."""
+    atoz = string.ascii_uppercase
+    digits = [int(c) for c in f"{key:04d}"]
+    for k in digits:
+        s = "".join(atoz[(atoz.index(c) + digits[i % 4]) % 26] for i, c in enumerate(s))
+        s = s[k:] + s[:k]
+        mid = len(s) // 2
+        s = "".join(a + b for a, b in zip(s[mid:], s[:mid], strict=False)) + (s[-1] if len(s) % 2 else "")
+    return s
+
+
+def puz_scramble(raw: bytes, key: int) -> bytes:
+    """`raw` with its solution locked under `key`, as puz.py writes one: state 4 and the
+    checksum of the plain solution (checked when unlocking)."""
+    data = bytearray(raw)
+    w, h = data[0x2C], data[0x2D]
+    n = w * h
+    solution = bytes(data[0x34 : 0x34 + n]).decode("latin-1")
+    sq = _puz_transpose(solution, w, h)
+    plain = sq.replace(".", "")
+    scrambled = iter(_puz_scramble_string(plain, key))
+    restored = "".join(c if c == "." else next(scrambled) for c in sq)
+    data[0x34 : 0x34 + n] = _puz_transpose(restored, h, w).encode("latin-1")
+    struct.pack_into("<H", data, 0x1E, _puz_cksum(plain.encode("latin-1")))
+    struct.pack_into("<H", data, 0x32, 4)
+    return bytes(data)
 
 
 FOUR_PUZ_CLUES = ["Small jump", "Drag", "Eye", "Energy", "''Herb'' of the kitchen", "Resort", "Mash", "Pub pour"]
